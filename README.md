@@ -33,6 +33,7 @@ R3nzo screens Ethereum wallets against 120 OFAC addresses and returns an explain
 - [Scripts](#scripts)
 - [API](#api)
 - [MCP server](#mcp-server)
+- [Aomi agent guard](#aomi-agent-guard)
 - [Known gaps](#known-gaps)
 - [Roadmap](#roadmap)
 - [Security](#security)
@@ -150,6 +151,7 @@ See [t3n-contract/README.md](t3n-contract/README.md) for the canonical scripts a
 | Contract tests | `cargo test --manifest-path t3n-contract/Cargo.toml` | 9 unit tests for matching and thresholds |
 | Contract build | `cargo build --target wasm32-wasip2 --release` | 186252 bytes |
 | Sanctioned wallet | `POST /api/check-wallet` | BLOCK, score 85, `directly_sanctioned` |
+| Aomi guard, sanctioned wallet | `npm run test:blocked` in `aomi-guard` | PASS, exit 2, blocked at preflight, no Aomi session |
 | Clean wallet | `POST /api/check-wallet` | APPROVE, score 0 |
 | TEE registration | `node t3n-contract/register-v2.mjs` | Blocked, available credits 0 |
 | Live app | Render | Offline, needs a new service |
@@ -207,6 +209,7 @@ A clean address such as `0x1111111111111111111111111111111111111111` returns APP
 ├── docs/
 │   ├── assets/           Banner, social preview, screenshots
 │   └── brand.html        Source artboards for the image assets
+├── aomi-guard/           R3nzo check in front of an Aomi agent
 ├── mcp-server/           MCP server with 5 tools
 ├── scripts/              Repository checks
 ├── t3n-contract/         Rust WASM contract and T3N scripts
@@ -347,6 +350,36 @@ Example Claude Desktop configuration:
 
 The MCP package has its own README at [mcp-server/README.md](mcp-server/README.md).
 
+## Aomi agent guard
+
+`aomi-guard/` puts the same compliance check in front of an agent that can move funds. Aomi turns a sentence such as "send 1 wei of ETH on Base to 0xabc" into a transaction that waits for your signature. The guard decides whether that transaction is ever built.
+
+- Before the agent runs, every address in the request is checked with `check_wallet` through the MCP server. Any verdict other than `APPROVE` stops the run with exit code `2` and no Aomi session is created.
+- After the agent proposes a transaction, the recipient encoded in it is checked again and the transaction is rejected on a verdict other than `APPROVE`.
+- The guard holds no key, so it cannot sign or broadcast. Its only power is to refuse, and an MCP error counts as a refusal.
+
+Aomi's public client exposes Aomi as an MCP server and has no option to attach an external MCP server to an agent, so the guard runs beside the agent at the execution boundary rather than inside it.
+
+Build the MCP server first, then run the demo:
+
+```bash
+cd mcp-server && npm ci && npm run build
+cd ../aomi-guard && npm ci
+npm run demo
+```
+
+Observed block:
+
+```text
+0x0330070fd38ec3bb94f58fa55d40368271e9e54a  BLOCK  risk=85  directly_sanctioned (OFAC Sanctioned Address)
+blocked=true blockedAt=preflight
+Aomi session created: no
+Transactions staged: 0
+guard exit code: 2
+```
+
+The demo's third step sends a clean recipient to the Aomi guest agent and stops at "Awaiting signature". Aomi rate-limits guest sign-in per IP, so that step can report `SKIPPED` with HTTP 429, and a skip is never counted as a pass. Architecture, limits, and the commit review path are documented in [aomi-guard/README.md](aomi-guard/README.md).
+
 ## Known gaps
 
 - The T3N account has zero credits. The API uses the JavaScript fallback for every check.
@@ -357,6 +390,7 @@ The MCP package has its own README at [mcp-server/README.md](mcp-server/README.m
 - The JavaScript fallback is not a substitute for the TEE path. It exists so the product can be demonstrated and tested.
 - The TEE contract has host-side unit tests for matching and thresholds. It still has no end-to-end TEE test because the account has zero credits.
 - The risk score is an explainable heuristic, not a regulatory certification.
+- The Aomi guard blocks sanctioned recipients before the agent runs, which is the path proven end to end. Its commit review rejects a non `APPROVE` transaction in code, but that path has not been exercised against a real Aomi transaction to a sanctioned address because Aomi refuses to stage one.
 
 ## Roadmap
 
