@@ -162,16 +162,20 @@ Transactions staged: 0
 guard exit code: 2
 
 [  1.5s] STEP 3: Clean recipient reaches Aomi and stops at the signature prompt
-SKIPPED: Aomi guest sign-in is rate-limited (HTTP 429) from this IP.
+  0x0000000000000000000000000000000000000001  APPROVE  risk=0
+  0x0000000000000000000000000000000000000001  APPROVE  risk=0
+blocked=false commitsSeen=1
+Aomi session: 69f95911-8bcb-459b-92d6-8abf0cb717b7
+Prepared transaction: cb0d39f5-73e9-48b8-b460-c1a752e4015a
+Agent said: The 1 wei ETH transfer on Base is awaiting your wallet signature; nothing has been sent.
 
-The guard refuses to guess: a failed Aomi call is not a pass.
+[ 22.5s] Summary
+Sanctioned recipient: refused before the agent ran. Nothing staged, nothing signable.
+Nothing was signed or broadcast in any step: the guard holds no key.
 ```
 
-Step 3's success branch was observed through `src/guard.mjs` directly earlier in
-the same session (Aomi session `70d64854-125c-47ca-a2b9-a4e6f40edb22`, prepared
-transaction `0f910a41-000d-439c-940a-742860ae0f6c`, agent reply "waiting for
-your signature; nothing has been sent"), but not through the demo script on a
-fresh run.
+All three steps completed in 22.5 seconds with a cached guest token, so no
+sign-in was requested and no rate limit applied.
 
 ## Observed output
 
@@ -207,19 +211,19 @@ one from the commit review.
 
 ## Limitations
 
-- **Aomi pre-blocks the sanctioned addresses we tried.** A USDC transfer to an
-  OFAC address was rejected by Base USDC's blacklist simulation, and native
-  transfers to two OFAC addresses produced no Commit at all. R3nzo therefore
-  blocks at preflight, before Aomi is involved. The commit-rejection path has
-  only been exercised against an allowed Commit, never against a real Aomi
-  Commit to a sanctioned address. `blockedAt: "commit"` is implemented and
-  reachable but unproven end to end.
-- **Aomi guest sign-in is rate-limited per IP.** The server answers HTTP 429
-  with `retry-after` up to about 21 minutes. The guard now caches the bearer in
-  `.aomi-guest.json` and signs in only when the cache is empty or a request
-  returns 401, so the limit should only affect the first run from a new IP. This
-  mitigation has not been observed working end to end: no token was cached on
-  this machine because every attempt after the change still hit the limit.
+- **Aomi's own safety is inconsistent.** A USDC transfer to an OFAC address was
+  rejected by Base USDC's blacklist simulation, and earlier native transfers
+  produced no Commit at all. Later runs did stage native commits to
+  `0x0330...`, which is what made the commit-review proof possible. In a normal
+  run the prompt address is caught at preflight before Aomi is involved, so the
+  commit layer only matters when the agent stages a different address than the
+  prompt named.
+- **Guest sign-in is rate-limited per IP.** The server answers HTTP 429 with
+  `retry-after` up to about 21 minutes. The guard caches the bearer in
+  `.aomi-guest.json` (gitignored) and signs in only when the cache is empty or
+  Aomi answers 401. Observed: after one successful sign-in the demo and the
+  prover both ran without signing in, and reports carry
+  `guestTokenFromCache: true`. A first run from a fresh IP can still be refused.
 - **Calldata coverage is narrow.** Recipients are decoded from native transfers
   and ERC-20 `transfer` / `transferFrom`. Other contract calls are screened by
   target address only, so a sanctioned address hidden inside a custom contract
@@ -242,16 +246,35 @@ way, for a 1 wei Base transfer to candidate addresses from `data/ofac_eth.txt`
 It exits `0` only when the guard reports `blockedAt: "commit"`, a non-empty
 `rejectedCommits`, and exit code `2`.
 
-Status: not yet passed. Aomi either refused to stage the candidates or the guest
-session was rate-limited, so the guard has still never rejected a real Aomi
-commit to a sanctioned address. The script reports exactly which of those
-happened and exits `1` rather than claiming a pass.
+The guard's preflight refuses the sanctioned address in the prompt, so the
+commit review is only reachable with `--skip-preflight`. That switch disables
+layer one on purpose, prints a warning, and sets `preflightSkipped: true` in the
+report. It exists so layer two can be tested against a real commit, and a run
+with it can never be mistaken for a normal run. The guard still holds no key.
 
-## What would make it a full demo
+Observed pass:
 
-A staged-then-blocked run needs either an OAuth Aomi session with a funded test
-wallet or a sanctioned address Aomi's own safety does not pre-block. The guard
-would then reject that Commit before `session.commits.execute` and report
-`blockedAt: "commit"`. Wrapping R3nzo inside the agent itself would mean a
-Rust/WASM Aomi package calling R3nzo's HTTP API, which needs builder
-credentials.
+```
+[1/8] 0x0330070fd38ec3bb94f58fa55d40368271e9e54a ... STAGED commit a17591d0-d4ec-4bfc-80f5-25fc35e2f820
+
+Aomi staged the transfer. Now running the real guard on the same request with preflight skipped.
+blocked=true blockedAt=commit
+commitsSeen=2 rejected=1
+  rejected 2a12d8e1-0f45-4959-8ea5-12dde831d590: R3nzo blocked 2a12d8e1-0f45-4959-8ea5-12dde831d590: 0x0330070FD38Ec3bB94F58FA55D40368271E9e54A BLOCK 85
+
+PASS: Aomi staged a transfer to 0x0330070fd38ec3bb94f58fa55d40368271e9e54a and the guard rejected it at commit review.
+```
+
+Aomi staged real commits, the guard decoded the recipient from them, R3nzo
+returned `BLOCK` for that decoded address, and the guard rejected the commit
+before any signature. Both layers are now proven against live Aomi traffic.
+
+## What is still open
+
+The commit layer is proven with preflight switched off, not through a naturally
+diverging agent. A realistic version of that case would be an agent that stages
+a different recipient than the user named, for example by resolving a name or
+routing through a contract, and no such case has been caught in the wild yet.
+
+Wrapping R3nzo inside the agent itself would mean a Rust/WASM Aomi package
+calling R3nzo's HTTP API, which needs builder credentials.

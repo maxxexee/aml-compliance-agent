@@ -152,6 +152,8 @@ See [t3n-contract/README.md](t3n-contract/README.md) for the canonical scripts a
 | Contract build | `cargo build --target wasm32-wasip2 --release` | 186252 bytes |
 | Sanctioned wallet | `POST /api/check-wallet` | BLOCK, score 85, `directly_sanctioned` |
 | Aomi guard, sanctioned wallet | `npm run test:blocked` in `aomi-guard` | PASS, exit 2, blocked at preflight, no Aomi session |
+| Aomi guard, commit review | `npm run prove:commit` in `aomi-guard` | PASS, real Aomi commit rejected, `blockedAt: commit` |
+| Aomi guard, demo | `npm run demo` in `aomi-guard` | PASS, all three steps in about 23s |
 | Clean wallet | `POST /api/check-wallet` | APPROVE, score 0 |
 | TEE registration | `node t3n-contract/register-v2.mjs` | Blocked, available credits 0 |
 | Live app | Render | Offline, needs a new service |
@@ -380,7 +382,7 @@ Transactions staged: 0
 guard exit code: 2
 ```
 
-The demo's third step sends a clean recipient to the Aomi guest agent and stops at "Awaiting signature". Aomi rate-limits guest sign-in per IP, so that step can report `SKIPPED` with HTTP 429, and a skip is never counted as a pass. Architecture, limits, and the commit review path are documented in [aomi-guard/README.md](aomi-guard/README.md).
+The demo's third step sends a clean recipient to the Aomi guest agent and stops at "Awaiting signature". Aomi rate-limits guest sign-in per IP, so a first run from a new IP can report `SKIPPED` with HTTP 429, and a skip is never counted as a pass. After one sign-in the guard reuses a cached token, so later runs do not ask for a new guest. Architecture, limits, and the commit review path are documented in [aomi-guard/README.md](aomi-guard/README.md).
 
 ## Known gaps
 
@@ -392,7 +394,7 @@ The demo's third step sends a clean recipient to the Aomi guest agent and stops 
 - The JavaScript fallback is not a substitute for the TEE path. It exists so the product can be demonstrated and tested.
 - The TEE contract has host-side unit tests for matching and thresholds. It still has no end-to-end TEE test because the account has zero credits.
 - The risk score is an explainable heuristic, not a regulatory certification.
-- The Aomi guard blocks sanctioned recipients before the agent runs, which is the path proven end to end. Its commit review rejects a non `APPROVE` transaction in code, but that path has not been exercised against a real Aomi transaction to a sanctioned address because Aomi refuses to stage one.
+- The Aomi guard's commit review is proven against a real Aomi commit only with preflight switched off (`--skip-preflight`), because preflight normally catches the sanctioned address first. No natural case of an agent staging a different recipient than the prompt named has been caught yet.
 
 ## Roadmap
 

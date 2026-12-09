@@ -66,11 +66,19 @@ function printReport(report) {
 }
 
 async function main() {
-  const prompt = process.argv.slice(2).join(" ").trim();
+  const args = process.argv.slice(2);
+  // Test-only switch. Skipping preflight leaves the commit review as the only
+  // gate, which is how the second layer is exercised against a real Aomi
+  // commit. It is reported in the output so a skipped preflight cannot be
+  // mistaken for a passed one. The guard still holds no key, so nothing can be
+  // signed either way.
+  const preflightSkipped = args.includes("--skip-preflight");
+  const prompt = args.filter((argument) => argument !== "--skip-preflight").join(" ").trim();
   const report = {
     ok: true,
     blocked: false,
     blockedAt: null,
+    preflightSkipped,
     prompt,
     preflightAddresses: [],
     verdicts: [],
@@ -94,9 +102,13 @@ async function main() {
     return;
   }
 
+  if (preflightSkipped) {
+    console.error("WARNING: preflight screening is disabled with --skip-preflight. Only the commit review will gate this run.");
+  }
+
   const promptAddresses = addressesIn(prompt);
   report.preflightAddresses = promptAddresses;
-  if (promptAddresses.length === 0) {
+  if (promptAddresses.length === 0 && !preflightSkipped) {
     report.ok = false;
     report.errors.push("no EVM address found in the request");
     printReport(report);
@@ -109,7 +121,7 @@ async function main() {
     const preflightVerdicts = await checkAddresses(r3nzo, promptAddresses);
     report.verdicts.push(...preflightVerdicts);
 
-    if (isBlocked(preflightVerdicts)) {
+    if (!preflightSkipped && isBlocked(preflightVerdicts)) {
       report.blocked = true;
       report.blockedAt = "preflight";
       printReport(report);

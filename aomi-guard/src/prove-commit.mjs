@@ -78,9 +78,12 @@ async function stageWithAomi(prompt) {
   return { sessionId: result.sessionId, commits, messages };
 }
 
+// The guard's first layer refuses the sanctioned address in the prompt, so the
+// commit review is only reachable with preflight explicitly skipped. The run
+// reports preflightSkipped: true, so this cannot be mistaken for a normal run.
 function runGuard(prompt) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [guardPath, prompt], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [guardPath, prompt, "--skip-preflight"], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -133,7 +136,7 @@ async function main() {
     return;
   }
 
-  console.log("\nAomi staged the transfer. Now running the real guard on the same request.");
+  console.log("\nAomi staged the transfer. Now running the real guard on the same request with preflight skipped, so the commit review is the only gate.");
   const guarded = await runGuard(staged.prompt);
   if (!guarded.report) {
     console.log("Guard produced no report.");
@@ -153,6 +156,7 @@ async function main() {
   const proved =
     guarded.report.blocked === true &&
     guarded.report.blockedAt === "commit" &&
+    guarded.report.preflightSkipped === true &&
     rejected.length > 0 &&
     guarded.code === 2;
 
