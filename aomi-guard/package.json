@@ -6,7 +6,8 @@
     "mcp:check": "node src/mcp-check.mjs",
     "test:blocked": "node src/test-blocked.mjs",
     "guard": "node src/guard.mjs",
-    "demo": "node src/demo.mjs"
+    "demo": "node src/demo.mjs",
+    "prove:commit": "node src/prove-commit.mjs"
   },
   "dependencies": {
     "@aomi-labs/client": "0.11.2",

@@ -4,6 +4,21 @@ Stops an Aomi agent from preparing a transfer to a sanctioned wallet.
 
 ## In plain terms
 
+If you are not technical, read this part only. Imagine a robot that sends your
+money wherever you type a name, and a security guard standing in front of it
+with the government's list of banned addresses.
+
+1. You tell the robot where to send money.
+2. The guard reads the address first. If it is on the list, the guard says no
+   and the robot is never switched on. There is no payment slip and nothing to
+   sign.
+3. If the address is clean, the robot writes a payment slip and hands it to you.
+4. Before you sign, the guard reads the slip as well, in case it names a
+   different address than the one you asked for.
+
+The guard has no key to your money and cannot send anything. All it can do is
+say no. Everything below is the technical version of those four steps.
+
 An Aomi agent turns a sentence like "send 1 wei of ETH on Base to 0xabc…"
 into a real transaction that waits for your signature. This guard stands in
 front of that agent and asks R3nzo's AML server one question about every wallet
@@ -70,6 +85,8 @@ any signature, which is the property that matters.
 | `src/test-blocked.mjs` | End-to-end blocked-transfer test. Exits non-zero if the guard lets the transfer through. |
 | `src/mcp-check.mjs` | Diagnostic that prints the MCP tools and per-address verdicts. |
 | `src/demo.mjs` | Narrated demo: MCP reachable, sanctioned transfer refused, clean transfer reaches Aomi and stops at the signature prompt. |
+| `src/guest-session.mjs` | Guest bearer with a disk cache. Signs in once, stores `.aomi-guest.json` (gitignored), reuses it on later runs. |
+| `src/prove-commit.mjs` | Commit-review proof: finds an OFAC candidate Aomi will stage, then runs the guard and asserts `blockedAt: "commit"`. |
 
 ## Setup
 
@@ -95,6 +112,7 @@ cd aomi-guard
 npm run mcp:check          # MCP tools and verdicts
 npm run test:blocked       # sanctions block, no Aomi call
 npm run guard -- "Send 1 wei of ETH on Base to 0x0000000000000000000000000000000000000001."
+npm run prove:commit      # commit-review proof, see below
 ```
 
 Aomi defaults to `https://aomi.chat` with guest identity. Override with
@@ -196,9 +214,12 @@ one from the commit review.
   only been exercised against an allowed Commit, never against a real Aomi
   Commit to a sanctioned address. `blockedAt: "commit"` is implemented and
   reachable but unproven end to end.
-- **Aomi guest sign-in is rate-limited.** Repeated runs return HTTP 429 from
-  `/api/auth/sign-in/anonymous`. The blocked test is unaffected because it never
-  creates an Aomi session.
+- **Aomi guest sign-in is rate-limited per IP.** The server answers HTTP 429
+  with `retry-after` up to about 21 minutes. The guard now caches the bearer in
+  `.aomi-guest.json` and signs in only when the cache is empty or a request
+  returns 401, so the limit should only affect the first run from a new IP. This
+  mitigation has not been observed working end to end: no token was cached on
+  this machine because every attempt after the change still hit the limit.
 - **Calldata coverage is narrow.** Recipients are decoded from native transfers
   and ERC-20 `transfer` / `transferFrom`. Other contract calls are screened by
   target address only, so a sanctioned address hidden inside a custom contract
@@ -207,6 +228,24 @@ one from the commit review.
 - **Public agent only.** No `AOMI_BUILDER_KEY` or Aomi account is configured, so
   this runs against the public `aomi/main` agent rather than a custom published
   one.
+
+## Proving the commit-review path
+
+The preflight block is proven. The commit-review block is a separate code path
+and needs a transaction that Aomi is willing to stage, which Aomi refuses for
+the sanctioned addresses tried so far.
+
+`npm run prove:commit` attacks that directly. It asks Aomi, with no guard in the
+way, for a 1 wei Base transfer to candidate addresses from `data/ofac_eth.txt`
+(eight by default, or pass addresses as arguments), looks for a commit in state
+`needs_signature`, and then runs the real `src/guard.mjs` on the same request.
+It exits `0` only when the guard reports `blockedAt: "commit"`, a non-empty
+`rejectedCommits`, and exit code `2`.
+
+Status: not yet passed. Aomi either refused to stage the candidates or the guest
+session was rate-limited, so the guard has still never rejected a real Aomi
+commit to a sanctioned address. The script reports exactly which of those
+happened and exits `1` rather than claiming a pass.
 
 ## What would make it a full demo
 

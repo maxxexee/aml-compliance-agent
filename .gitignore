@@ -4,6 +4,7 @@ mcp-server/build/
 .env
 .env.*
 !.env.example
+aomi-guard/.aomi-guest.json
 *.log
 /tmp/
 web/.DS_Store

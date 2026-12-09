@@ -354,6 +354,8 @@ The MCP package has its own README at [mcp-server/README.md](mcp-server/README.m
 
 `aomi-guard/` puts the same compliance check in front of an agent that can move funds. Aomi turns a sentence such as "send 1 wei of ETH on Base to 0xabc" into a transaction that waits for your signature. The guard decides whether that transaction is ever built.
 
+In plain words: imagine a robot that sends your money wherever you tell it, and a security guard in front of it holding the government's banned-address list. The guard reads the address before the robot is switched on, then reads the payment slip before you sign it. The guard has no key to the money. All it can do is say no.
+
 - Before the agent runs, every address in the request is checked with `check_wallet` through the MCP server. Any verdict other than `APPROVE` stops the run with exit code `2` and no Aomi session is created.
 - After the agent proposes a transaction, the recipient encoded in it is checked again and the transaction is rejected on a verdict other than `APPROVE`.
 - The guard holds no key, so it cannot sign or broadcast. Its only power is to refuse, and an MCP error counts as a refusal.

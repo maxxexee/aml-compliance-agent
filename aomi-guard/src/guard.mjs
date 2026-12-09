@@ -1,5 +1,6 @@
 import { Aomi } from "@aomi-labs/client";
 import { openR3nzoMcp } from "./r3nzo-mcp.mjs";
+import { createCachedGuestSession } from "./guest-session.mjs";
 
 const DEFAULT_BASE_URL = "https://aomi.chat";
 const DEFAULT_SENDER = "0x2222222222222222222222222222222222222222";
@@ -74,6 +75,7 @@ async function main() {
     preflightAddresses: [],
     verdicts: [],
     aomiSessionId: null,
+    guestTokenFromCache: false,
     aomiMessages: [],
     commitsSeen: 0,
     rejectedCommits: [],
@@ -115,9 +117,9 @@ async function main() {
       return;
     }
 
-    const aomi = new Aomi({
-      baseUrl: process.env.AOMI_BASE_URL ?? DEFAULT_BASE_URL,
-    });
+    const baseUrl = process.env.AOMI_BASE_URL ?? DEFAULT_BASE_URL;
+    const guest = createCachedGuestSession(baseUrl);
+    const aomi = new Aomi({ baseUrl, guest });
     const agent = process.env.AOMI_AGENT;
 
     const run = aomi.agent.run(prompt, {
@@ -131,6 +133,7 @@ async function main() {
       },
     });
 
+    report.guestTokenFromCache = guest.hasCachedToken();
     const pendingChecks = [];
 
     run.on("commit", (commit) => {
