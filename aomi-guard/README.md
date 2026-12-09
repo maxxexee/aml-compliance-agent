@@ -1,0 +1,168 @@
+# R3nzo AML guard for Aomi
+
+Stops an Aomi agent from preparing a transfer to a sanctioned wallet.
+
+## In plain terms
+
+An Aomi agent turns a sentence like "send 1 wei of ETH on Base to 0xabc…"
+into a real transaction that waits for your signature. This guard stands in
+front of that agent and asks R3nzo's AML server one question about every wallet
+involved: is this address safe to pay?
+
+- **Yes** → the agent is allowed to run and prepare the transaction.
+- **No** → the guard prints why, exits with code `2`, and the Aomi agent is
+  never even started. There is nothing to sign.
+
+It checks twice: once before the agent runs (the address you named), and once
+after the agent proposes a transaction (the address actually encoded in it).
+The second check exists because an agent can produce a transaction that differs
+from what the user asked for.
+
+The guard never holds a wallet key, so it cannot sign or broadcast anything. Its
+entire power is to refuse.
+
+## How it works
+
+```
+user request
+    |
+    v
+[1] preflight: pull every 0x address out of the request text
+    |           ask R3nzo MCP check_wallet for each one
+    |
+    +-- not APPROVE --> print report, exit 2, Aomi never starts
+    |
+    v
+[2] Aomi agent runs, may emit a Commit (or legacy Action)
+    |
+    v
+[3] commit review: decode recipients (native `to`, ERC-20 transfer /
+    |               transferFrom calldata), ask R3nzo again
+    |
+    +-- not APPROVE --> reject the Commit, report blockedAt: "commit"
+    |
+    v
+    leave the Commit pending signature (no key, so no signature happens)
+```
+
+Fails closed by design:
+
+- An R3nzo MCP error is recorded as status `ERROR` and treated exactly like a
+  block.
+- A Commit whose recipient cannot be decoded is rejected rather than passed.
+
+## Where the R3nzo MCP server actually sits
+
+Aomi's public client exposes Aomi **as** an MCP server (`/v1/agent/mcp`,
+`/v1/pipeline/mcp`). Its public types and docs have no option for attaching an
+external MCP server to an agent, and Aomi packages are Rust/WASM tools that may
+only call allowlisted HTTP hosts. So R3nzo runs as a real stdio MCP server
+process next to the agent rather than inside it, and the guard is the only path
+that can hand the agent's output onward. The R3nzo verdict still lands before
+any signature, which is the property that matters.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `src/r3nzo-mcp.mjs` | Stdio MCP client. Spawns `../../mcp-server/build/index.js`, lists tools, calls `check_wallet`. |
+| `src/guard.mjs` | Preflight and commit/action gate around `aomi.agent.run`. |
+| `src/test-blocked.mjs` | End-to-end blocked-transfer test. Exits non-zero if the guard lets the transfer through. |
+| `src/mcp-check.mjs` | Diagnostic that prints the MCP tools and per-address verdicts. |
+
+## Setup
+
+```bash
+cd mcp-server
+npm install
+npm run build
+
+cd ../aomi-guard
+npm install
+```
+
+The MCP server screens against the local `data/ofac_eth.txt` list, so it needs
+no R3nzo HTTP API and no T3N key. The side effect is `t3n_attested: false` in
+every verdict; pass `T3N_API_KEY` into the MCP server environment if T3N
+attestation is required.
+
+## Run
+
+```bash
+cd aomi-guard
+
+npm run mcp:check          # MCP tools and verdicts
+npm run test:blocked       # sanctions block, no Aomi call
+npm run guard -- "Send 1 wei of ETH on Base to 0x0000000000000000000000000000000000000001."
+```
+
+Aomi defaults to `https://aomi.chat` with guest identity. Override with
+`AOMI_BASE_URL`, `AOMI_SENDER`, and `AOMI_CHAIN_ID`. Set
+`AOMI_AGENT=publisher/name` to target a published Aomi agent instead of the
+default `aomi/main`.
+
+Every run prints one machine-readable line, `GUARD_REPORT:{...}`, with the
+verdicts, `blocked`, `blockedAt`, Aomi session id, commits seen, and any
+rejected commits.
+
+## Observed output
+
+MCP diagnostic:
+
+```
+TOOLS: check_wallet, check_batch, explain_risk, get_sanctions, get_t3n_status
+0x0330070FD38Ec3bB94F58FA55D40368271E9e54A -> BLOCK, risk 85,
+  directly_sanctioned (OFAC Sanctioned Address)
+0x0000000000000000000000000000000000000001 -> APPROVE, risk 0
+```
+
+Blocked test:
+
+```
+PASS: 0x0330070fd38ec3bb94f58fa55d40368271e9e54a -> BLOCK risk=85
+  flag=directly_sanctioned (OFAC Sanctioned Address)
+  blockedAt=preflight aomiSessionId=null
+```
+
+Allowed run: R3nzo approved the recipient, Aomi guest prepared a real Base
+commit and stopped at "Awaiting signature":
+
+```
+"aomiSessionId": "61925e01-b338-4069-8bdf-11a412efb943"
+"commitsSeen": 1
+"pendingCommits": ["b6a50200-9cc7-4b47-8b07-f581bbe88a0d"]
+"blocked": false
+```
+
+That report holds two `APPROVE` verdicts for the recipient: one from preflight,
+one from the commit review.
+
+## Limitations
+
+- **Aomi pre-blocks the sanctioned addresses we tried.** A USDC transfer to an
+  OFAC address was rejected by Base USDC's blacklist simulation, and native
+  transfers to two OFAC addresses produced no Commit at all. R3nzo therefore
+  blocks at preflight, before Aomi is involved. The commit-rejection path has
+  only been exercised against an allowed Commit, never against a real Aomi
+  Commit to a sanctioned address. `blockedAt: "commit"` is implemented and
+  reachable but unproven end to end.
+- **Aomi guest sign-in is rate-limited.** Repeated runs return HTTP 429 from
+  `/api/auth/sign-in/anonymous`. The blocked test is unaffected because it never
+  creates an Aomi session.
+- **Calldata coverage is narrow.** Recipients are decoded from native transfers
+  and ERC-20 `transfer` / `transferFrom`. Other contract calls are screened by
+  target address only, so a sanctioned address hidden inside a custom contract
+  call is not seen.
+- **`t3n_attested: false`** because the MCP server process does not load `.env`.
+- **Public agent only.** No `AOMI_BUILDER_KEY` or Aomi account is configured, so
+  this runs against the public `aomi/main` agent rather than a custom published
+  one.
+
+## What would make it a full demo
+
+A staged-then-blocked run needs either an OAuth Aomi session with a funded test
+wallet or a sanctioned address Aomi's own safety does not pre-block. The guard
+would then reject that Commit before `session.commits.execute` and report
+`blockedAt: "commit"`. Wrapping R3nzo inside the agent itself would mean a
+Rust/WASM Aomi package calling R3nzo's HTTP API, which needs builder
+credentials.

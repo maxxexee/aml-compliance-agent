@@ -1,0 +1,14 @@
+{
+  "name": "r3nzo-aomi-guard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mcp:check": "node src/mcp-check.mjs",
+    "test:blocked": "node src/test-blocked.mjs",
+    "guard": "node src/guard.mjs"
+  },
+  "dependencies": {
+    "@aomi-labs/client": "0.11.2",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}
