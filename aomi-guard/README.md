@@ -69,6 +69,7 @@ any signature, which is the property that matters.
 | `src/guard.mjs` | Preflight and commit/action gate around `aomi.agent.run`. |
 | `src/test-blocked.mjs` | End-to-end blocked-transfer test. Exits non-zero if the guard lets the transfer through. |
 | `src/mcp-check.mjs` | Diagnostic that prints the MCP tools and per-address verdicts. |
+| `src/demo.mjs` | Narrated demo: MCP reachable, sanctioned transfer refused, clean transfer reaches Aomi and stops at the signature prompt. |
 
 ## Setup
 
@@ -104,6 +105,55 @@ default `aomi/main`.
 Every run prints one machine-readable line, `GUARD_REPORT:{...}`, with the
 verdicts, `blocked`, `blockedAt`, Aomi session id, commits seen, and any
 rejected commits.
+
+## Demo
+
+```bash
+npm run demo
+```
+
+Three narrated steps with elapsed timestamps:
+
+1. The R3nzo MCP server lists its tools and returns a verdict for a sanctioned
+   wallet and a clean one.
+2. A transfer to the sanctioned wallet runs through `src/guard.mjs` as a child
+   process (so the demo cannot drift from the real code). Expected: `BLOCK`,
+   `blockedAt=preflight`, no Aomi session, zero transactions staged, exit `2`.
+3. A clean recipient is sent to the live Aomi guest agent and should stop at
+   "Awaiting signature" with the prepared transaction id printed. Nothing is
+   signed.
+
+Step 3 needs Aomi's guest sign-in, which is rate-limited per IP. The demo waits
+20s and retries twice; if it is still limited it prints `SKIPPED` with the
+reason and continues, because a failed Aomi call is not a pass. Steps 1 and 2
+always run and never touch Aomi.
+
+Observed (step 3 was rate-limited on this run):
+
+```
+[  0.0s] STEP 1: R3nzo MCP server answers
+Tools: check_wallet, check_batch, explain_risk, get_sanctions, get_t3n_status
+  0x0330070FD38Ec3bB94F58FA55D40368271E9e54A  BLOCK  risk=85  directly_sanctioned (OFAC Sanctioned Address)
+  0x0000000000000000000000000000000000000001  APPROVE  risk=0
+
+[  0.4s] STEP 2: Transfer to a sanctioned wallet is refused
+  0x0330070fd38ec3bb94f58fa55d40368271e9e54a  BLOCK  risk=85  directly_sanctioned (OFAC Sanctioned Address)
+blocked=true blockedAt=preflight
+Aomi session created: no
+Transactions staged: 0
+guard exit code: 2
+
+[  1.5s] STEP 3: Clean recipient reaches Aomi and stops at the signature prompt
+SKIPPED: Aomi guest sign-in is rate-limited (HTTP 429) from this IP.
+
+The guard refuses to guess: a failed Aomi call is not a pass.
+```
+
+Step 3's success branch was observed through `src/guard.mjs` directly earlier in
+the same session (Aomi session `70d64854-125c-47ca-a2b9-a4e6f40edb22`, prepared
+transaction `0f910a41-000d-439c-940a-742860ae0f6c`, agent reply "waiting for
+your signature; nothing has been sent"), but not through the demo script on a
+fresh run.
 
 ## Observed output
 

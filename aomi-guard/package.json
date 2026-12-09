@@ -5,7 +5,8 @@
   "scripts": {
     "mcp:check": "node src/mcp-check.mjs",
     "test:blocked": "node src/test-blocked.mjs",
-    "guard": "node src/guard.mjs"
+    "guard": "node src/guard.mjs",
+    "demo": "node src/demo.mjs"
   },
   "dependencies": {
     "@aomi-labs/client": "0.11.2",
